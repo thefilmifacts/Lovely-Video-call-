@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ChitChat — Hosted App</title>
+
+  <!-- Tailwind for quick UI -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Firebase (compat for simplicity) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.3/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.3/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.3/firebase-firestore-compat.js"></script>
+
+  <!-- Jitsi -->
+  <script src="https://meet.jit.si/external_api.js"></script>
+
+  <style>
+    :root{ --glass: #ffffffaa; }
+    body{ background: linear-gradient(180deg,#eef2ff,#fff); font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto; color:#0f172a; }
+    .glass{ background:var(--glass); border-radius:14px; padding:.75rem; box-shadow:0 8px 24px rgba(12,20,50,.06); border:1px solid rgba(0,0,0,.04); }
+    .btn{ display:inline-flex; align-items:center; justify-content:center; gap:.5rem; padding:.6rem 1rem; border-radius:999px; font-weight:700; cursor:pointer; border:2px solid transparent; position:relative; overflow:hidden; }
+    .btn::before{ content:""; position:absolute; inset:-2px; border-radius:999px; padding:2px; background:linear-gradient(90deg,#60a5fa,#a78bfa,#f472b6,#fb923c); -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude; }
+    .btn:active{ transform:scale(.98); transition:.08s; }
+    .btn-s{ padding:.4rem .7rem; font-size:.9rem; }
+    .card{ border-radius:12px; overflow:hidden; background:#fff; border:1px solid #eef4ff; }
+    .nav{ position:fixed; left:8px; right:8px; bottom:12px; display:flex; gap:6px; padding:8px; justify-content:space-between; background:#fff; border-radius:14px; box-shadow:0 14px 36px rgba(12,20,50,.08); }
+    dialog::backdrop{ background:rgba(10,12,30,.4); }
+    #jitsi{ height:52vh; min-height:320px; border-radius:10px; overflow:hidden; }
+    .online{ width:9px; height:9px; border-radius:999px; background:#22c55e; box-shadow:0 0 8px #22c55e; display:inline-block; margin-right:6px; }
+    .hidden{ display:none; }
+    .small{ font-size:.85rem; color:#475569; }
+  </style>
+</head>
+<body>
+
+  <!-- LOGIN overlay (redirect-based) -->
+  <section id="login" class="min-h-screen flex items-center justify-center px-4">
+    <div class="glass w-full max-w-md text-center">
+      <h1 class="text-2xl font-extrabold mb-2">ChitChat</h1>
+      <p class="small mb-4">Aage badhne ke liye apna Google account se sign in karein.</p>
+      <button id="btnGoogle" class="btn btn-s bg-white">🔐 Sign in with Google</button>
+      <div id="loginMsg" class="small mt-3 text-left"></div>
+    </div>
+  </section>
+
+  <!-- APP Shell (hidden until logged in) -->
+  <div id="app" class="hidden min-h-screen pb-32">
+
+    <header class="p-4 flex items-center justify-between">
+      <div class="text-2xl font-extrabold">ChitChat <span class="text-pink-500">β</span></div>
+      <div class="flex items-center gap-3">
+        <div class="glass px-3 py-2 rounded-xl small">🪙 <b id="wallet">0</b></div>
+        <div class="glass px-3 py-2 rounded-xl small">🎁 <b id="freeLeft">0</b>/4 free</div>
+        <button id="btnLogout" class="btn btn-s bg-white">Sign out</button>
+      </div>
+    </header>
+
+    <main class="px-4">
+      <!-- Tabs simplified -->
+      <nav class="flex gap-2 mb-4">
+        <button data-tab="explore" class="btn btn-s bg-white">Explore</button>
+        <button data-tab="inbox" class="btn btn-s bg-white">Inbox</button>
+        <button data-tab="profile" class="btn btn-s bg-white">Profile</button>
+        <button data-tab="admin" class="btn btn-s bg-white" data-admin>Admin</button>
+      </nav>
+
+      <!-- Explore -->
+      <section id="tab-explore" class="tab">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-xl font-bold">Women Online</h2>
+          <div class="small">15–60 tokens/min</div>
+        </div>
+        <div id="grid" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+      </section>
+
+      <!-- Inbox -->
+      <section id="tab-inbox" class="tab hidden">
+        <h2 class="text-xl font-bold mb-3">Inbox</h2>
+        <div id="threadList" class="grid gap-2"></div>
+      </section>
+
+      <!-- Profile -->
+      <section id="tab-profile" class="tab hidden">
+        <div class="glass p-4 rounded-xl">
+          <div class="flex items-center gap-3">
+            <img id="mePic" class="w-14 h-14 rounded-full" src="" alt="me" />
+            <div>
+              <div id="meName" class="font-bold text-lg">—</div>
+              <div id="meMeta" class="small">UID —</div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3 mt-4">
+            <div class="glass p-3 rounded-xl">
+              <div class="small">Tokens</div>
+              <div class="font-extrabold text-2xl">🪙 <span id="wallet2">0</span></div>
+            </div>
+            <div class="glass p-3 rounded-xl">
+              <div class="small">Invite</div>
+              <div class="font-bold">Invite friends</div>
+            </div>
+          </div>
+
+          <div class="mt-4">
+            <h3 class="font-bold mb-2">Buy Tokens</h3>
+            <div id="packs" class="grid sm:grid-cols-2 gap-2"></div>
+            <div class="mt-3 small">Order बनते ही Admin credit करेगा.</div>
+            <h4 class="mt-4 font-semibold">My Orders</h4>
+            <div id="orders" class="grid gap-2 mt-2"></div>
+          </div>
+
+          <div class="mt-4">
+            <button id="btnDaily" class="btn btn-s bg-white">Claim Daily +10</button>
+            <div id="dailyInfo" class="small mt-2"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Admin -->
+      <section id="tab-admin" class="tab hidden" data-admin>
+        <h2 class="text-xl font-bold mb-3">Admin</h2>
+        <div class="grid sm:grid-cols-2 gap-3">
+          <div class="glass p-3 rounded-xl">
+            <div class="font-semibold">Credit by UID</div>
+            <input id="aUid" class="mt-2 p-2 border rounded w-full" placeholder="User UID" />
+            <input id="aAmt" class="mt-2 p-2 border rounded w-full" placeholder="Tokens" type="number" />
+            <button id="btnCredit" class="btn btn-s mt-2 bg-white">Credit</button>
+          </div>
+          <div class="glass p-3 rounded-xl">
+            <div class="font-semibold">Pending Orders</div>
+            <div id="aOrders" class="grid gap-2 mt-2"></div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Video dialog (private automatic) -->
+  <dialog id="videoDlg" class="glass w-[min(980px,95vw)]">
+    <div class="p-3 flex items-center justify-between border-b">
+      <div>
+        <div id="vTitle" class="font-bold"></div>
+        <div id="vMeta" class="small"></div>
+        <div id="vFree" class="text-emerald-600 font-semibold"></div>
+      </div>
+      <button id="btnHang" class="btn btn-s bg-white">Hang Up</button>
+    </div>
+    <div id="jitsi" class="m-3"></div>
+    <div id="vNote" class="p-3 small"></div>
+  </dialog>
+
+<script>
+/* ---------------- Firebase config (your project) ---------------- */
+const firebaseConfig = {
+  apiKey: "AIzaSyB2YcwNku76ht6LAYpWiYWTgz3GJhOw_-k",
+  authDomain: "video-call-8e11b.firebaseapp.com",
+  databaseURL: "https://video-call-8e11b-default-rtdb.firebaseio.com",
+  projectId: "video-call-8e11b",
+  storageBucket: "video-call-8e11b.firebasestorage.app",
+  messagingSenderId: "815315903775",
+  appId: "1:815315903775:web:a3e146433fcffae8d83c2a"
+};
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+
+/* ------------- UI helpers ------------- */
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+function showTab(name){
+  $$('.tab').forEach(t=>t.classList.add('hidden'));
+  $('#tab-'+name).classList.remove('hidden');
+}
+$$('[data-tab]').forEach(b=> b.addEventListener('click', ()=> {
+  const t = b.dataset.tab;
+  showTab(t);
+}));
+
+/* ------------- Auth (Redirect flow) ------------- */
+const provider = new firebase.auth.GoogleAuthProvider();
+$('#btnGoogle').addEventListener('click', async ()=>{
+  // Redirect (more reliable in hosted & webview)
+  await auth.signInWithRedirect(provider);
+});
+
+// After redirect: check result once
+auth.getRedirectResult().then(result=>{
+  if(result?.user){
+    // user signed in via redirect
+    console.log('Redirect result user:', result.user.email);
+  }
+}).catch(err=>{
+  console.error('Redirect error:', err);
+  $('#loginMsg').innerText = 'Error: ' + (err.message || err.code);
+});
+
+// Auth state observer
+let me = null, meRef = null, isAdmin = false, heartbeat = null;
+auth.onAuthStateChanged(async user=>{
+  if(!user){
+    // show login
+    $('#login').classList.remove('hidden');
+    $('#app').classList.add('hidden');
+    return;
+  }
+
+  // Logged in
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+
+  // Get token & admin claim
+  const tokenRes = await user.getIdTokenResult(true);
+  isAdmin = tokenRes.claims && tokenRes.claims.admin === true;
+  document.body.classList.toggle('show-admin', isAdmin);
+
+  me = user;
+  meRef = db.collection('users').doc(me.uid);
+
+  // create user doc if not exists
+  const snap = await meRef.get();
+  if(!snap.exists){
+    await meRef.set({
+      name: me.displayName || 'Guest',
+      email: me.email || '',
+      photoUrl: me.photoURL || '',
+      gender: 'male',
+      country: 'India',
+      rate: null,
+      wallet: 0,
+      freeCallsLeft: 4,
+      lastSeen: firebase.firestore.FieldValue.serverTimestamp(),
+      lastBonus: null
+    });
+  } else {
+    // ensure freeCallsLeft exists
+    if(snap.data().freeCallsLeft === undefined){
+      await meRef.set({freeCallsLeft:4}, {merge:true});
+    }
+    // update basic fields
+    await meRef.set({name: me.displayName || snap.data().name, photoUrl: me.photoURL || snap.data().photoUrl, email: me.email || snap.data().email}, {merge:true});
+  }
+
+  bindMe();
+  startHeartbeat();
+  refreshWallet();
+  startExplore();
+  startOrders();
+  startThreads();
+  if(isAdmin) startAdminOrders();
+});
+
+/* ------------- Helpers: heartbeat, bind ------------- */
+function startHeartbeat(){
+  if(heartbeat) clearInterval(heartbeat);
+  heartbeat = setInterval(()=> {
+    meRef.update({ lastSeen: firebase.firestore.FieldValue.serverTimestamp() }).catch(()=>{});
+  }, 20000);
+}
+
+async function bindMe(){
+  const d = (await meRef.get()).data();
+  $('#meName').textContent = d.name || 'Guest';
+  $('#meMeta').textContent = (me.email || '') + ' • UID: ' + me.uid.slice(0,8);
+  $('#mePic').src = d.photoUrl || ('https://i.pravatar.cc/150?u='+me.uid);
+  $('#wallet').textContent = d.wallet || 0;
+  $('#wallet2').textContent = d.wallet || 0;
+  $('#freeLeft').textContent = d.freeCallsLeft ?? 0;
+  $('#dailyInfo').textContent = d.lastBonus ? ('Last: ' + new Date(d.lastBonus.seconds*1000).toLocaleDateString()) : 'Not claimed';
+}
+
+/* Logout */
+$('#btnLogout').addEventListener('click', async ()=> { await auth.signOut(); location.reload(); });
+
+/* ------------- Explore (women) ------------- */
+let unsubExplore = null;
+function isOnline(ts){
+  if(!ts) return false;
+  const t = ts.toMillis ? ts.toMillis() : ts.seconds*1000;
+  return (Date.now() - t) < 60000;
+}
+function startExplore(){
+  if(unsubExplore) unsubExplore();
+  unsubExplore = db.collection('users').where('gender','==','female').orderBy('lastSeen','desc').limit(50).onSnapshot(snap=>{
+    const arr = []; snap.forEach(d=> arr.push({id:d.id, ...d.data()}));
+    renderGrid(arr);
+  }, err => {
+    console.error('Explore snapshot error', err);
+    renderGrid([]);
+  });
+}
+function renderGrid(items){
+  const grid = $('#grid');
+  grid.innerHTML = '';
+  const list = items.filter(p => p.id !== (me ? me.uid : '') && p.rate >= 15 && p.rate <= 60);
+  if(!list.length){
+    grid.innerHTML = '<div class="glass p-4">Koi profile nahi mili. Profiles add karo (female sellers).</div>';
+    return;
+  }
+  list.forEach(p=>{
+    const el = document.createElement('article');
+    el.className = 'card';
+    el.innerHTML = `
+      <div class="relative">
+        <img src="${p.photoUrl || ('https://picsum.photos/seed/'+encodeURIComponent(p.id)+'/600/800')}" alt="${p.name}">
+        <div style="position:absolute;left:8px;top:8px;" class="flex items-center gap-2">
+          ${isOnline(p.lastSeen) ? '<span class="online"></span>' : ''}
+          <span class="small">${p.country || 'India'}</span>
+        </div>
+        <button class="btn btn-s" style="position:absolute;right:8px;bottom:8px">🎥</button>
+      </div>
+      <div class="p-2">
+        <div class="font-semibold truncate">${p.name || 'Unknown'}</div>
+        <div class="small">${p.rate ? ('🪙 ' + p.rate + ' /min') : 'Price not set'}</div>
+      </div>
+    `;
+    el.querySelector('button').addEventListener('click', ()=> startCallFlow(p));
+    el.addEventListener('click', (e)=> { if(e.target.closest('button')) return; openDM(p); });
+    grid.appendChild(el);
+  });
+}
+
+/* ------------- Chat (threads+messages) ------------- */
+let unsubThreads = null, unsubChat = null, currentThreadRoom = null;
+function threadId(a,b){ return ['t', a.slice(0,8), b.slice(0,8)].sort().join('-'); }
+
+function startThreads(){
+  if(unsubThreads) unsubThreads();
+  unsubThreads = db.collection('threads').where('participants','array-contains', me.uid).orderBy('updatedAt','desc').onSnapshot(snap=>{
+    const box = $('#threadList'); box.innerHTML = '';
+    snap.forEach(doc=>{
+      const t = doc.data();
+      const other = (t.participants||[]).find(x=> x !== me.uid) || '—';
+      const row = document.createElement('div');
+      row.className = 'glass p-3 rounded-xl flex items-center justify-between';
+      row.innerHTML = `<div><div class="font-semibold">${t.peerName || 'Friend'}</div><div class="small">${t.lastText || ''}</div></div><button class="btn btn-s">Open</button>`;
+      row.querySelector('button').onclick = ()=> openDM({id: other, name: t.peerName, photoUrl: t.peerPhoto});
+      box.appendChild(row);
+    });
+  });
+}
+
+async function openDM(peer){
+  currentThreadRoom = threadId(me.uid, peer.id);
+  // minimal quick modal using dialog
+  const dlgHtml = `
+    <div style="padding:12px;max-height:60vh;overflow:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div><b>${peer.name}</b><div class="small">${currentThreadRoom}</div></div>
+        <button id="dmClose" class="btn btn-s">Close</button>
+      </div>
+      <div id="msgArea" style="margin-top:8px;"></div>
+      <div style="margin-top:8px;display:flex;gap:8px;">
+        <input id="dmInput" style="flex:1;padding:8px;border:1px solid #e6eefc;border-radius:10px" placeholder="Type message..."/>
+        <button id="dmSend" class="btn btn-s">Send</button>
+      </div>
+    </div>
+  `;
+  const modal = document.createElement('div');
+  modal.style.position = 'fixed'; modal.style.inset='0'; modal.style.background='rgba(0,0,0,.4)';
+  modal.style.display='grid'; modal.style.placeItems='center'; modal.innerHTML = `<div class="glass p-4 rounded-xl w-[min(720px,95vw)]">${dlgHtml}</div>`;
+  document.body.appendChild(modal);
+  modal.querySelector('#dmClose').onclick = ()=> { modal.remove(); if(unsubChat) unsubChat(); };
+  const msgArea = modal.querySelector('#msgArea');
+
+  // subscribe messages
+  if(unsubChat) unsubChat();
+  unsubChat = db.collection('rooms').doc(currentThreadRoom).collection('messages').orderBy('ts').onSnapshot(snap=>{
+    msgArea.innerHTML = '';
+    snap.forEach(d=> {
+      const m = d.data();
+      const div = document.createElement('div');
+      div.style.margin = '6px 0';
+      div.innerHTML = `<div style="display:flex;justify-content:${m.uid===me.uid?'flex-end':'flex-start'}"><div class="glass" style="padding:8px;border-radius:10px;max-width:72%">${m.text}<div class="small" style="margin-top:6px">${new Date((m.ts?.seconds||Date.now()/1000)*1000).toLocaleTimeString()}</div></div></div>`;
+      msgArea.appendChild(div);
+    });
+    msgArea.scrollTop = msgArea.scrollHeight;
+  });
+
+  // ensure thread doc exists
+  db.collection('threads').doc(currentThreadRoom).set({
+    participants: [me.uid, peer.id], peerName: peer.name || '', peerPhoto: peer.photoUrl || '', updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+  }, {merge:true});
+
+  modal.querySelector('#dmSend').onclick = async ()=>{
+    const txt = modal.querySelector('#dmInput').value.trim();
+    if(!txt) return;
+    await db.collection('rooms').doc(currentThreadRoom).collection('messages').add({ uid: me.uid, text: txt, ts: firebase.firestore.FieldValue.serverTimestamp() });
+    await db.collection('threads').doc(currentThreadRoom).set({ lastText: txt, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, {merge:true});
+    modal.querySelector('#dmInput').value = '';
+  };
+}
+
+/* ------------- Orders / Packs ------------- */
+const PACKS = [{rupees:119,tokens:200},{rupees:300,tokens:800},{rupees:999,tokens:2500},{rupees:1999,tokens:7500}];
+function renderPacks(){
+  const box = $('#packs'); box.innerHTML = '';
+  PACKS.forEach(p=>{
+    const card = document.createElement('div');
+    card.className = 'glass p-3 rounded-xl flex items-center justify-between';
+    card.innerHTML = `<div><div class="font-bold">${p.tokens} Tokens</div><div class="small">₹${p.rupees}</div></div><button class="btn btn-s">Buy</button>`;
+    card.querySelector('button').onclick = ()=> createOrder(p);
+    box.appendChild(card);
+  });
+}
+renderPacks();
+
+async function createOrder(p){
+  await db.collection('orders').add({ uid: me.uid, tokens: p.tokens, rupees: p.rupees, status: 'pending', createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+  alert(`Order created for ${p.tokens} tokens. Admin will credit.`);
+}
+
+let unsubOrders = null;
+function startOrders(){
+  if(unsubOrders) unsubOrders();
+  unsubOrders = db.collection('orders').where('uid','==',me.uid).orderBy('createdAt','desc').onSnapshot(snap=>{
+    const box = $('#orders'); box.innerHTML = '';
+    snap.forEach(doc=>{
+      const o = doc.data();
+      const row = document.createElement('div');
+      row.className = 'glass p-2 rounded-xl flex items-center justify-between';
+      row.innerHTML = `<div><b>${o.tokens}</b> tokens • ₹${o.rupees}<div class="small">${o.status || 'pending'}</div></div><div class="small">${doc.id.slice(0,8)}</div>`;
+      box.appendChild(row);
+    });
+  });
+}
+
+/* ------------- Admin functions ------------- */
+let unsubAdmin = null;
+function startAdminOrders(){
+  if(unsubAdmin) unsubAdmin();
+  unsubAdmin = db.collection('orders').where('status','==','pending').orderBy('createdAt','desc').limit(50).onSnapshot(snap=>{
+    const box = $('#aOrders'); box.innerHTML = '';
+    snap.forEach(doc=>{
+      const o = doc.data();
+      const row = document.createElement('div');
+      row.className = 'glass p-2 rounded-xl flex items-center justify-between';
+      row.innerHTML = `<div class="small"><b>${doc.id.slice(0,8)}</b> UID:${o.uid.slice(0,8)} • ${o.tokens}t • ₹${o.rupees}</div><button class="btn btn-s">Credit</button>`;
+      row.querySelector('button').onclick = ()=> adminCredit(o.uid, o.tokens, doc.id);
+      box.appendChild(row);
+    });
+  });
+}
+$('#btnCredit').addEventListener('click', ()=> adminCredit($('#aUid').value.trim(), parseInt($('#aAmt').value||'0',10), null));
+
+async function adminCredit(uid, amount, orderId){
+  if(!isAdmin){ alert('Sirf admin kar sakta hai'); return; }
+  if(!uid || !amount) return alert('UID aur amount valid dalo');
+  const uref = db.collection('users').doc(uid);
+  await db.runTransaction(async tx=>{
+    const s = await tx.get(uref);
+    if(!s.exists) throw new Error('User not found');
+    tx.update(uref, { wallet: (s.data().wallet||0) + amount });
+  });
+  if(orderId) await db.collection('orders').doc(orderId).set({ status: 'credited' }, {merge:true});
+  alert('Credited successfully');
+}
+
+/*
